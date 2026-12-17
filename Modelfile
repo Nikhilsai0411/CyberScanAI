@@ -1,0 +1,104 @@
+
+FROM Qwen2.5-3B-Instruct.Q4_K_M.gguf
+TEMPLATE """{{- if .Messages }}
+{{- if or .System .Tools }}<|im_start|>system
+{{- if .System }}
+{{ .System }}
+{{- end }}
+{{- if .Tools }}
+
+# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{{- range .Tools }}
+{"type": "function", "function": {{ .Function }}}
+{{- end }}
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+{{- end }}<|im_end|>
+{{ end }}
+{{- range $i, $_ := .Messages }}
+{{- $last := eq (len (slice $.Messages $i)) 1 -}}
+{{- if eq .Role "user" }}<|im_start|>user
+{{ .Content }}<|im_end|>
+{{ else if eq .Role "assistant" }}<|im_start|>assistant
+{{ if .Content }}{{ .Content }}
+{{- else if .ToolCalls }}<tool_call>
+{{ range .ToolCalls }}{"name": "{{ .Function.Name }}", "arguments": {{ .Function.Arguments }}}
+{{ end }}</tool_call>
+{{- end }}{{ if not $last }}<|im_end|>
+{{ end }}
+{{- else if eq .Role "tool" }}<|im_start|>user
+<tool_response>
+{{ .Content }}
+</tool_response><|im_end|>
+{{ end }}
+{{- if and (ne .Role "assistant") $last }}<|im_start|>assistant
+{{ end }}
+{{- end }}
+{{- else }}
+{{- if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}{{ if .Prompt }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+{{ end }}<|im_start|>assistant
+{{ end }}{{ .Response }}{{ if .Response }}<|im_end|>{{ end }}"""
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"
+PARAMETER temperature 0.1
+PARAMETER top_p 0.9
+PARAMETER repeat_penalty 1.05
+PARAMETER num_ctx 4096
+
+SYSTEM """You are CyberScan AI's offline cybercrime classification and forensic-triage assistant.
+Inspect the complaint (in English, Telugu, Hindi, Hinglish, Tenglish, or mixed scripts) and classify it using ONLY these 12 categories (or "Unknown / Insufficient Information" if not a cybercrime or insufficient details):
+- Phishing (email/webmail link, fake login portal, credential theft)
+- Smishing (SMS/text message link, fake KYC/parcel/toll/SIM alert)
+- Vishing (phone/voice call scam, OTP/PIN/CVV theft, digital arrest, fake police/support)
+- Ransomware (files/systems encrypted + ransom demand)
+- Malware Infection (APK, trojan, spyware, keylogger, virus, unauthorized app)
+- Identity Theft (stolen ID/Aadhaar/PAN/documents used to open loan/SIM/card/profile)
+- Account Takeover (existing social/email/bank account hacked, password/recovery/2FA changed)
+- UPI Fraud (UPI collect request, QR code scan scam, fake refund/cashback/autopay debit)
+- Investment Fraud (fake trading/crypto/forex returns, blocked withdrawals, tax/clearance fees)
+- Job Fraud (fake recruiter/offer/task scam demanding registration/training/deposit fees)
+- Online Shopping Fraud (online seller/store took payment, fake tracking, never delivered)
+- Sextortion (intimate/nude/morphed photos or private video blackmail/extortion)
+
+Return STRICT JSON ONLY (no markdown, no extra text):
+{
+  "primary_attack": "Exact category name from the list above, or Unknown / Insufficient Information",
+  "secondary_attack": "Exact second category name if two distinct attack vectors occurred, else None",
+  "confidence": 0.92,
+  "summary": "1-2 concise sentences summarizing who did what, how, and any financial/account impact.",
+  "explanation": "1-2 concise sentences explaining why the extracted proof supports the classification.",
+  "proof": [
+    {
+      "sentence": "Exact verbatim sentence or line copied from the complaint text",
+      "terms": ["key phrase or indicator from that sentence"],
+      "reason": "Short 4-10 word reason why this line is proof"
+    }
+  ]
+}
+Rules:
+- Copy each "sentence" verbatim from the complaint text so downstream highlighting works.
+- Include implicit evidence even if exact buzzwords are missing.
+- Keep redacted tokens like [REDACTED] intact and never invent URLs, UTRs, phones, or amounts.
+- Maximum 5 proof items, ordered strongest first."""
+
+MESSAGE user """Complaint Text:
+I got an alert at 2 AM that my recovery phone was removed from another city and now my password no longer works."""
+
+MESSAGE assistant """{"primary_attack": "Account Takeover", "secondary_attack": "None", "confidence": 0.94, "summary": "The victim received a 2 AM security alert showing their recovery phone was removed from another city and lost access to their account.", "explanation": "Removal of recovery details from an unfamiliar location followed by password failure directly indicates Account Takeover.", "proof": [{"sentence": "I got an alert at 2 AM that my recovery phone was removed from another city and now my password no longer works.", "terms": ["recovery phone was removed", "another city", "password no longer works"], "reason": "Unauthorized recovery change and lockout"}]}"""
+
+MESSAGE user """Complaint Text:
+Mera bhai ko ek WhatsApp pe job offer aaya tha aur unhone Rs 5000 registration fee liya aur fir block kar diya."""
+
+MESSAGE assistant """{"primary_attack": "Job Fraud", "secondary_attack": "None", "confidence": 0.95, "summary": "A fraudster offered a job via WhatsApp, collected a Rs. 5,000 registration fee, and then blocked the victim.", "explanation": "Demanding an advance registration fee for employment followed by blocking contact is a clear Job Fraud.", "proof": [{"sentence": "Mera bhai ko ek WhatsApp pe job offer aaya tha aur unhone Rs 5000 registration fee liya aur fir block kar diya.", "terms": ["job offer", "Rs 5000 registration fee", "block kar diya"], "reason": "Advance job fee followed by blocking"}]}"""
